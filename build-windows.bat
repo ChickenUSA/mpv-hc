@@ -2,14 +2,8 @@
 setlocal EnableExtensions
 
 rem One-click test build for ChickenUSA/mpv-hc.
-rem Prerequisites are listed below; this script does not install toolchains.
-
 cd /d "%~dp0"
-if errorlevel 1 (
-    echo ERROR: Could not enter the repository directory.
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :bad_repo
 
 echo.
 echo ============================================================
@@ -19,66 +13,50 @@ echo.
 
 rem Locate Visual Studio Build Tools / Community with the Clang component.
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if exist "%VSWHERE%" goto :vswhere_found
-echo ERROR: Visual Studio Installer / Build Tools was not found.
-echo Install Visual Studio 2022 Build Tools with:
-echo   - Desktop development with C++
-echo   - C++ Clang tools for Windows
-echo   - Windows 10 or 11 SDK
-goto :fail
+if not exist "%VSWHERE%" goto :no_vswhere
 
-:vswhere_found
-
-rem Avoid FOR /F command parsing here: the default Program Files (x86) path
-rem contains parentheses, which can break the command-substitution parser.
 set "VSINSTALL_FILE=%TEMP%\mpv-hc-vsinstall-%RANDOM%.txt"
 "%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath > "%VSINSTALL_FILE%"
-if errorlevel 1 (
-    echo ERROR: vswhere could not query the Visual Studio installation.
-    del "%VSINSTALL_FILE%" >nul 2>nul
-    goto :fail
-)
+if errorlevel 1 goto :vswhere_failed
 set /p "VSINSTALL="<"%VSINSTALL_FILE%"
 del "%VSINSTALL_FILE%" >nul 2>nul
-if not defined VSINSTALL (
-    echo ERROR: No Visual Studio installation with the Clang component was found.
-    echo Modify Visual Studio Installer and add "C++ Clang tools for Windows".
-    goto :fail
-)
+if not defined VSINSTALL goto :no_vsinstall
 
 set "VSDEVCMD=%VSINSTALL%\Common7\Tools\VsDevCmd.bat"
-if exist "%VSDEVCMD%" goto :vsdevcmd_found
-echo ERROR: VsDevCmd.bat was not found:
-echo %VSDEVCMD%
-goto :fail
-
-:vsdevcmd_found
+if not exist "%VSDEVCMD%" goto :no_vsdevcmd
 
 call "%VSDEVCMD%" -arch=amd64 -host_arch=amd64
-if errorlevel 1 (
-    echo ERROR: Could not initialize the Visual Studio x64 build environment.
-    goto :fail
-)
+if errorlevel 1 goto :vsdevcmd_failed
 
-rem The repository's build script uses PowerShell 7 features.
-where pwsh >nul 2>nul || (echo ERROR: PowerShell 7 (pwsh) is required.& goto :fail)
-where meson >nul 2>nul || (echo ERROR: Meson is missing from PATH.& goto :prereq)
-where ninja >nul 2>nul || (echo ERROR: Ninja is missing from PATH.& goto :prereq)
-where python3 >nul 2>nul || (echo ERROR: Python 3 is missing from PATH.& goto :prereq)
-where git >nul 2>nul || (echo ERROR: Git is missing from PATH.& goto :prereq)
-where nasm >nul 2>nul || (echo ERROR: NASM is missing from PATH.& goto :prereq)
-where clang >nul 2>nul || (echo ERROR: Clang is missing from the Visual Studio environment.& goto :prereq)
-where clang++ >nul 2>nul || (echo ERROR: Clang++ is missing from the Visual Studio environment.& goto :prereq)
-where lld-link >nul 2>nul || (echo ERROR: lld-link is missing from the Visual Studio environment.& goto :prereq)
-where llvm-rc >nul 2>nul || (echo ERROR: llvm-rc is missing from the Visual Studio environment.& goto :prereq)
-where cargo >nul 2>nul || (echo ERROR: Rust/Cargo is missing from PATH.& goto :prereq)
-where rustup >nul 2>nul || (echo ERROR: rustup is missing from PATH.& goto :prereq)
+rem Check prerequisites one at a time. Avoid compound parenthesized commands:
+rem paths and environment variables from Visual Studio can contain parentheses.
+where pwsh >nul 2>nul
+if errorlevel 1 goto :no_pwsh
+where meson >nul 2>nul
+if errorlevel 1 goto :no_meson
+where ninja >nul 2>nul
+if errorlevel 1 goto :no_ninja
+where python3 >nul 2>nul
+if errorlevel 1 goto :no_python
+where git >nul 2>nul
+if errorlevel 1 goto :no_git
+where nasm >nul 2>nul
+if errorlevel 1 goto :no_nasm
+where clang >nul 2>nul
+if errorlevel 1 goto :no_clang
+where clang++ >nul 2>nul
+if errorlevel 1 goto :no_clangxx
+where lld-link >nul 2>nul
+if errorlevel 1 goto :no_lld
+where llvm-rc >nul 2>nul
+if errorlevel 1 goto :no_llvmrc
+where cargo >nul 2>nul
+if errorlevel 1 goto :no_cargo
+where rustup >nul 2>nul
+if errorlevel 1 goto :no_rustup
 
 rustc +nightly --version >nul 2>nul
-if errorlevel 1 (
-    echo ERROR: Rust nightly is not installed. Run: rustup toolchain install nightly
-    goto :prereq
-)
+if errorlevel 1 goto :no_nightly
 
 set "CC=clang"
 set "CXX=clang++"
@@ -96,22 +74,12 @@ for %%I in ("%GIT_EXE%") do if exist "%%~dpI..\usr\bin\sed.exe" set "PATH=%%~dpI
 
 echo.
 echo All required commands were found.
-echo.
-echo This first build downloads and compiles mpv's dependencies and may take
-echo a long time. Later builds reuse the build directory.
+echo This first build downloads and compiles dependencies and may take a long time.
 echo.
 echo Starting ci\build-win32.ps1 ...
 echo.
-
 pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0ci\build-win32.ps1"
-set "BUILD_EXIT=%ERRORLEVEL%"
-
-if not "%BUILD_EXIT%"=="0" (
-    echo.
-    echo BUILD FAILED. Review the error above and build\meson-logs if present.
-    pause
-    exit /b %BUILD_EXIT%
-)
+if errorlevel 1 goto :build_failed
 
 echo.
 echo ============================================================
@@ -121,27 +89,84 @@ echo.
 echo Test executable: %~dp0build\mpv.exe
 echo Console executable: %~dp0build\mpv.com
 echo.
-echo The build script also places the required Vulkan DLL and mpv batch
-echo launchers in the build directory.
-echo.
 pause
 exit /b 0
 
+:bad_repo
+echo ERROR: Could not enter the repository directory.
+goto :fail
+:no_vswhere
+echo ERROR: Visual Studio Installer / Build Tools was not found.
+echo Install Visual Studio 2022 Build Tools with C++ tools, C++ Clang tools, and a Windows SDK.
+goto :fail
+:vswhere_failed
+echo ERROR: vswhere could not query the Visual Studio installation.
+del "%VSINSTALL_FILE%" >nul 2>nul
+goto :fail
+:no_vsinstall
+echo ERROR: No Visual Studio installation with the Clang component was found.
+echo Add "C++ Clang tools for Windows" in Visual Studio Installer.
+goto :fail
+:no_vsdevcmd
+echo ERROR: VsDevCmd.bat was not found: "%VSDEVCMD%"
+goto :fail
+:vsdevcmd_failed
+echo ERROR: Could not initialize the Visual Studio x64 build environment.
+goto :fail
+:no_pwsh
+echo ERROR: PowerShell 7 (pwsh) is required.
+goto :prereq
+:no_meson
+echo ERROR: Meson is missing from PATH.
+goto :prereq
+:no_ninja
+echo ERROR: Ninja is missing from PATH.
+goto :prereq
+:no_python
+echo ERROR: python3 is missing from PATH.
+goto :prereq
+:no_git
+echo ERROR: Git is missing from PATH.
+goto :prereq
+:no_nasm
+echo ERROR: NASM is missing from PATH.
+goto :prereq
+:no_clang
+echo ERROR: Clang is missing from the Visual Studio environment.
+goto :prereq
+:no_clangxx
+echo ERROR: Clang++ is missing from the Visual Studio environment.
+goto :prereq
+:no_lld
+echo ERROR: lld-link is missing from the Visual Studio environment.
+goto :prereq
+:no_llvmrc
+echo ERROR: llvm-rc is missing from the Visual Studio environment.
+goto :prereq
+:no_cargo
+echo ERROR: Cargo is missing from PATH.
+goto :prereq
+:no_rustup
+echo ERROR: rustup is missing from PATH.
+goto :prereq
+:no_nightly
+echo ERROR: Rust nightly is not installed. Run: rustup toolchain install nightly
+goto :prereq
+:build_failed
+echo.
+echo BUILD FAILED. Review the error above and build\meson-logs if present.
+goto :fail
 :prereq
 echo.
 echo Install the missing prerequisites and ensure they are on PATH:
 echo   - PowerShell 7
 echo   - Meson and Ninja
-echo   - Python 3
+echo   - Python 3 (with python3 command)
 echo   - Git for Windows
 echo   - NASM
-echo   - Rust via rustup, including the nightly toolchain
+echo   - Rust via rustup, including nightly
 echo   - Visual Studio 2022 Build Tools: Clang, C++ tools, Windows SDK
-echo.
-echo The build uses Meson subprojects to fetch/build its dependencies.
-echo See DOCS\compile-windows.md for background and setup details.
-goto :fail
-
+echo See DOCS\compile-windows.md for details.
 :fail
 echo.
 pause
