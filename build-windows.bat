@@ -29,7 +29,17 @@ if not exist "%VSWHERE%" (
     goto :fail
 )
 
-for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath`) do set "VSINSTALL=%%I"
+rem Avoid FOR /F command parsing here: the default Program Files (x86) path
+rem contains parentheses, which can break the command-substitution parser.
+set "VSINSTALL_FILE=%TEMP%\mpv-hc-vsinstall-%RANDOM%.txt"
+"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath > "%VSINSTALL_FILE%"
+if errorlevel 1 (
+    echo ERROR: vswhere could not query the Visual Studio installation.
+    del "%VSINSTALL_FILE%" >nul 2>nul
+    goto :fail
+)
+set /p "VSINSTALL="<"%VSINSTALL_FILE%"
+del "%VSINSTALL_FILE%" >nul 2>nul
 if not defined VSINSTALL (
     echo ERROR: No Visual Studio installation with the Clang component was found.
     echo Modify Visual Studio Installer and add "C++ Clang tools for Windows".
@@ -74,7 +84,16 @@ set "CXX=clang++"
 set "CC_LD=lld-link"
 set "CXX_LD=lld-link"
 set "RUST_LD=lld-link"
+set "RUSTUP_TOOLCHAIN=nightly"
 set "WINDRES=llvm-rc"
+
+rem LuaJIT's configure step needs sed from Git for Windows.
+for %%I in (git.exe) do set "GIT_EXE=%%~$PATH:I"
+if defined GIT_EXE (
+    for %%I in ("%GIT_EXE%") do (
+        if exist "%%~dpI..\usr\bin\sed.exe" set "PATH=%%~dpI..\usr\bin;%PATH%"
+    )
+)
 
 echo.
 echo All required commands were found.
