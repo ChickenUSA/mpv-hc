@@ -19,15 +19,15 @@ echo.
 
 rem Locate Visual Studio Build Tools / Community with the Clang component.
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not exist "%VSWHERE%" (
-    echo ERROR: Visual Studio Installer / Build Tools was not found.
-    echo Install Visual Studio 2022 Build Tools with:
-    echo   - Desktop development with C++
-    echo   - C++ Clang tools for Windows
-    echo   - Windows 10 or 11 SDK
-    echo.
-    goto :fail
-)
+if exist "%VSWHERE%" goto :vswhere_found
+echo ERROR: Visual Studio Installer / Build Tools was not found.
+echo Install Visual Studio 2022 Build Tools with:
+echo   - Desktop development with C++
+echo   - C++ Clang tools for Windows
+echo   - Windows 10 or 11 SDK
+goto :fail
+
+:vswhere_found
 
 rem Avoid FOR /F command parsing here: the default Program Files (x86) path
 rem contains parentheses, which can break the command-substitution parser.
@@ -47,11 +47,12 @@ if not defined VSINSTALL (
 )
 
 set "VSDEVCMD=%VSINSTALL%\Common7\Tools\VsDevCmd.bat"
-if not exist "%VSDEVCMD%" (
-    echo ERROR: VsDevCmd.bat was not found:
-    echo %VSDEVCMD%
-    goto :fail
-)
+if exist "%VSDEVCMD%" goto :vsdevcmd_found
+echo ERROR: VsDevCmd.bat was not found:
+echo %VSDEVCMD%
+goto :fail
+
+:vsdevcmd_found
 
 call "%VSDEVCMD%" -arch=amd64 -host_arch=amd64
 if errorlevel 1 (
@@ -89,11 +90,9 @@ set "WINDRES=llvm-rc"
 
 rem LuaJIT's configure step needs sed from Git for Windows.
 for %%I in (git.exe) do set "GIT_EXE=%%~$PATH:I"
-if defined GIT_EXE (
-    for %%I in ("%GIT_EXE%") do (
-        if exist "%%~dpI..\usr\bin\sed.exe" set "PATH=%%~dpI..\usr\bin;%PATH%"
-    )
-)
+if not defined GIT_EXE goto :skip_sed
+for %%I in ("%GIT_EXE%") do if exist "%%~dpI..\usr\bin\sed.exe" set "PATH=%%~dpI..\usr\bin;%PATH%"
+:skip_sed
 
 echo.
 echo All required commands were found.
