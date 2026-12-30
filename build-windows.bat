@@ -1,6 +1,8 @@
 @echo off
 setlocal EnableExtensions
 
+set "PATH=%APPDATA%\Python\Python313\Scripts;%PATH%"
+
 rem One-click test build for ChickenUSA/mpv-hc.
 cd /d "%~dp0"
 if errorlevel 1 goto :bad_repo
